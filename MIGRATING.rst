@@ -55,6 +55,30 @@ not a script you run blind.
    secret becomes invalid immediately, and any client or script with the old
    secret hardcoded starts failing with ``SignatureDoesNotMatch``.
 
+.. note::
+
+   **Course exports, the block-structure cache, and bucket listing — handled
+   automatically, with one manual cleanup.** This plugin stores course
+   import/export artifacts and the block-structure cache in a dedicated
+   **private** bucket (``OBJSTORAGE_IMPORT_EXPORT_BUCKET_NAME``, default
+   ``openedximportexport``), and grants the public bucket anonymous
+   ``GetObject`` only — **not** bucket listing. Both are applied by the init
+   task on ``tutor local launch``; the private bucket is created empty, so
+   there is nothing to migrate *into* it.
+
+   The one manual step: earlier setups (tutor-minio, tutor-rustfs, and older
+   versions of this plugin) wrote course exports into the **public** bucket,
+   under ``user_tasks/...``. Those stale tarballs — each a full course export
+   — stay anonymously readable until you delete them. After the migration,
+   remove them from the public bucket, for example::
+
+       docker run --rm --network tutor_local_default \
+           --entrypoint sh docker.io/rustfs/rc:v0.1.36 -e -c '
+       rc alias set rustfs http://rustfs:9000 openedx <your secret>
+       rc rm --recursive --force rustfs/openedx/user_tasks/ || true'
+
+   New exports written after the upgrade go to the private bucket instead.
+
 From ``tutor-minio``
 ---------------------
 

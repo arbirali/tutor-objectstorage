@@ -1,7 +1,18 @@
-COURSE_IMPORT_EXPORT_STORAGE = USER_TASKS_ARTIFACT_STORAGE
-# Also set by tutor-contrib-s3; ported here for parity (see the project
-# plan's feature-parity checklist). Harmless if unused by the Open edX
-# release in use - derived the same way as COURSE_IMPORT_EXPORT_STORAGE
-# above rather than reassigned directly, so it stays correct if
-# USER_TASKS_ARTIFACT_STORAGE is ever repointed upstream.
+# Course import/export (and the user_tasks export tarball) must go to a
+# PRIVATE bucket served by signed URLs, not the public default-storage
+# bucket. The old `COURSE_IMPORT_EXPORT_STORAGE = USER_TASKS_ARTIFACT_STORAGE`
+# left both on the default storage, which this plugin points at the public
+# OBJSTORAGE_BUCKET_NAME bucket - so every export (whole course, including
+# unreleased content, problem answers and grading policy) was anonymously
+# downloadable. ImportExportS3Storage reads COURSE_IMPORT_EXPORT_BUCKET and
+# uses querystring_auth, i.e. signed download URLs. We point
+# USER_TASKS_ARTIFACT_STORAGE *at* it (not the other way round) so the
+# export artifact itself lands in the private bucket too. Same pattern as
+# tutor-contrib-s3.
+COURSE_IMPORT_EXPORT_BUCKET = "{{ OBJSTORAGE_IMPORT_EXPORT_BUCKET_NAME }}"
+COURSE_IMPORT_EXPORT_STORAGE = "cms.djangoapps.contentstore.storage.ImportExportS3Storage"
+USER_TASKS_ARTIFACT_STORAGE = COURSE_IMPORT_EXPORT_STORAGE
+# Course-metadata export (olx) is derived the same way so it stays correct
+# if USER_TASKS_ARTIFACT_STORAGE is ever repointed upstream. Also set by
+# tutor-contrib-s3.
 COURSE_METADATA_EXPORT_STORAGE = USER_TASKS_ARTIFACT_STORAGE

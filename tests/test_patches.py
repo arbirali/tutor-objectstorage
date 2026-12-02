@@ -653,10 +653,114 @@ def test_azure_caddyfile_does_not_duplicate_cors_headers_and_handles_options(
     )
 
 
-def test_rustfs_init_script_never_sets_anonymous_public() -> None:
+def test_rustfs_init_script_grants_getobject_only_not_list_or_write() -> None:
+    """The public bucket must be anonymously readable but NOT listable or
+    writable.
+
+    `anonymous set public` grants write; `anonymous set download` grants
+    s3:ListBucket on top of GetObject, which lets anyone enumerate every
+    key (hashed profile-image names, the course-structure cache, ...). The
+    fix applies an explicit GetObject-only JSON policy via `set-json`. See
+    test_s3_conformance_rustfs.py for the live proof that listing is denied.
+    """
     script = read_task_script("rustfs")
-    assert "anonymous set public" not in script
-    assert "anonymous set download" in script
+    # Consider only executable lines - the explanatory comments deliberately
+    # name `set download`/`public` to say why they're wrong.
+    code = "\n".join(
+        line
+        for line in script.splitlines()
+        if line.strip() and not line.strip().startswith("#")
+    )
+    assert "anonymous set public" not in code
+    assert "anonymous set download" not in code
+    assert "anonymous set-json" in code
+    # The GetObject-only policy must not grant listing or writes.
+    assert "s3:GetObject" in code
+    for forbidden in ("s3:ListBucket", "s3:PutObject", "s3:*"):
+        assert forbidden not in code, (
+            f"the anonymous policy must not grant {forbidden!r}"
+        )
+
+
+# --- course exports / imports and the block-structure cache must be PRIVATE --
+# Both used to resolve to the default storage, which this plugin points at the
+# public OBJSTORAGE_BUCKET_NAME bucket - so a course export (whole course,
+# unreleased content, answers, grading) and the block-structure cache were
+# anonymously downloadable. They now go to the private IMPORT_EXPORT bucket.
+
+
+@pytest.mark.parametrize("backend", BACKENDS)
+def test_course_import_export_uses_private_bucket(
+    backend: str,
+    config_by_backend: dict[str, t.Any],
+    rendered_by_backend: dict[str, dict[str, str]],
+) -> None:
+    cfg = config_by_backend[backend]
+    private_bucket = cfg["OBJSTORAGE_IMPORT_EXPORT_BUCKET_NAME"]
+    public_bucket = cfg["OBJSTORAGE_BUCKET_NAME"]
+    assert private_bucket and private_bucket != public_bucket
+
+    ns: dict[str, t.Any] = {}
+    exec(rendered_by_backend[backend]["openedx-cms-common-settings"], ns)
+
+    assert ns["COURSE_IMPORT_EXPORT_BUCKET"] == private_bucket
+    assert (
+        ns["COURSE_IMPORT_EXPORT_STORAGE"]
+        == "cms.djangoapps.contentstore.storage.ImportExportS3Storage"
+    )
+    # The export artifact itself (user_tasks) must land in the private
+    # storage, and metadata export must follow it.
+    assert ns["USER_TASKS_ARTIFACT_STORAGE"] == ns["COURSE_IMPORT_EXPORT_STORAGE"]
+    assert ns["COURSE_METADATA_EXPORT_STORAGE"] == ns["USER_TASKS_ARTIFACT_STORAGE"]
+
+
+# Scoped to the SHARED openedx-lms-common-settings fragment in isolation
+# (read_patch resolves shared/ before the per-backend files), so these don't
+# have to stand up the profile_image namespace the backend fragments need.
+def test_block_structure_cache_pinned_to_private_bucket_when_present(
+    config: dict[str, t.Any], renderer: tutor_env.Renderer
+) -> None:
+    private_bucket = config["OBJSTORAGE_IMPORT_EXPORT_BUCKET_NAME"]
+    fragment = renderer.render_str(read_patch("openedx-lms-common-settings"))
+    ns: dict[str, t.Any] = {"BLOCK_STRUCTURES_SETTINGS": {}}
+    exec(fragment, ns)
+
+    settings = ns["BLOCK_STRUCTURES_SETTINGS"]
+    assert settings["STORAGE_CLASS"] == "storages.backends.s3boto3.S3Boto3Storage"
+    assert settings["STORAGE_KWARGS"]["bucket_name"] == private_bucket
+    assert settings["STORAGE_KWARGS"]["default_acl"] is None
+
+
+def test_block_structure_patch_is_a_noop_when_setting_absent(
+    renderer: tutor_env.Renderer,
+) -> None:
+    """Teak-safe: no NameError and no key invented if the LMS release ever
+    drops BLOCK_STRUCTURES_SETTINGS."""
+    fragment = renderer.render_str(read_patch("openedx-lms-common-settings"))
+    ns: dict[str, t.Any] = {}
+    exec(fragment, ns)  # must not raise
+    assert "BLOCK_STRUCTURES_SETTINGS" not in ns
+
+
+def test_rustfs_init_creates_private_import_export_bucket_without_policy(
+    config: dict[str, t.Any], renderer: tutor_env.Renderer
+) -> None:
+    private_bucket = config["OBJSTORAGE_IMPORT_EXPORT_BUCKET_NAME"]
+    script = renderer.render_str(read_task_script("rustfs"))
+    assert f"rc mb --ignore-existing rustfs/{private_bucket}" in script
+    # The private bucket must never be fed to the anonymous-policy helper.
+    assert f"objstorage_set_public_read_only {private_bucket}" not in script
+
+
+def test_azure_init_creates_private_import_export_bucket(
+    config_by_backend: dict[str, t.Any],
+) -> None:
+    from tests.conftest import render_for_backend
+
+    cfg = render_for_backend({}, "azure")
+    private_bucket = cfg["OBJSTORAGE_IMPORT_EXPORT_BUCKET_NAME"]
+    script = tutor_env.Renderer(cfg).render_str(read_task_script("azure"))
+    assert f"rclone mkdir azureblob:{private_bucket}" in script
 
 
 # --- the console-login redirect must not intercept signed requests ----------

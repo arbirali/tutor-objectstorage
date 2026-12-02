@@ -30,7 +30,7 @@ reimplements equivalent functionality so this plugin can be a complete,
 standalone choice, but that project continues to exist on its own and is not
 replaced or depended upon by this one.
 
-
+.. warning::
 
    **The ``azure`` backend has a known residual risk for very large,
    adversarially-ordered uploads — read the details before relying on it.**
@@ -45,10 +45,6 @@ replaced or depended upon by this one.
 
    Read `EVALUATION.md <EVALUATION.md>`_ before using this backend for
    anything beyond evaluation.
-
-
-
-
 
 How it works
 ------------
@@ -105,16 +101,25 @@ Shared across all three backends:
 
 - ``OBJSTORAGE_BACKEND`` (default: ``"rustfs"``) — ``rustfs``, ``azure``, or
   ``external_s3``.
-- ``OBJSTORAGE_BUCKET_NAME`` (default: ``"openedx"``) — also the one bucket
-  that is anonymously readable, on the backends that support that
-  distinction.
+- ``OBJSTORAGE_BUCKET_NAME`` (default: ``"openedx"``) — the one bucket that
+  is anonymously readable, on the backends that support that distinction.
+  "Readable" means anonymous ``GetObject`` only: the init task applies a
+  policy that does **not** grant bucket listing, so object keys (e.g. hashed
+  profile-image filenames) cannot be enumerated without credentials.
 - ``OBJSTORAGE_FILE_UPLOAD_BUCKET_NAME`` (default: ``"openedxuploads"``)
 - ``OBJSTORAGE_VIDEO_UPLOAD_BUCKET_NAME`` (default: ``"openedxvideos"``)
 - ``OBJSTORAGE_GRADES_BUCKET_NAME`` (default: ``"openedxgrades"``)
 - ``OBJSTORAGE_OPENEDX_LEARNING_BUCKET_NAME`` (default: ``"openedxlearning"``)
+- ``OBJSTORAGE_IMPORT_EXPORT_BUCKET_NAME`` (default:
+  ``"openedximportexport"``) — **private** bucket for course import/export
+  artifacts (the user_tasks export tarball, course-metadata exports) and the
+  block-structure cache. These contain whole-course data (unreleased
+  content, problem answers, grading policy), so they must never land in the
+  public ``OBJSTORAGE_BUCKET_NAME`` bucket; they are served via signed URLs.
 - ``OBJSTORAGE_DISCOVERY_BUCKET_NAME`` (default: ``"discoveryuploads"`` when
   the ``discovery`` plugin is enabled, otherwise empty) — also anonymously
-  readable, for the same reason as the main bucket.
+  readable (``GetObject`` only, no listing), for the same reason as the main
+  bucket.
 - ``OBJSTORAGE_QUERYSTRING_AUTH`` (default: ``true``)
 - ``OPENEDX_AWS_ACCESS_KEY`` / ``OPENEDX_AWS_SECRET_ACCESS_KEY`` — Tutor-core
   settings this plugin wires up automatically for ``rustfs``/``azure``
@@ -200,6 +205,20 @@ have genuinely different ACL/CLI semantics, so, matching how
 ``tutor-contrib-s3`` already works, you create and access-control every
 bucket listed above yourself before enabling this plugin. ``tutor local do
 init`` will print exactly which bucket names it expects.
+
+**Access control is your responsibility, and the public buckets need
+read-but-not-list.** Only ``OBJSTORAGE_BUCKET_NAME`` (and
+``OBJSTORAGE_DISCOVERY_BUCKET_NAME`` when discovery is enabled) should allow
+anonymous reads, and only of *objects* — never bucket listing, which would
+let anyone enumerate every key (hashed profile-image filenames, and anything
+else stored there). Grant ``s3:GetObject`` to ``*`` and nothing more; do
+**not** grant ``s3:ListBucket``. On Google Cloud Storage that means
+``roles/storage.legacyObjectReader`` for ``allUsers`` — **not**
+``roles/storage.objectViewer``, which also allows listing. Every other
+bucket, including ``OBJSTORAGE_IMPORT_EXPORT_BUCKET_NAME``, must be fully
+private (served only via signed URLs). The ``rustfs`` and ``azure`` backends
+apply exactly this split automatically; this backend cannot, because it does
+not control your provider.
 
 **CORS is also your responsibility, specifically.** This backend has no
 Caddy vhost of its own — the browser downloads a grade report, a course

@@ -17,6 +17,39 @@
   identical, only the hook they travel through differs. Reproduced on an AKS
   staging cluster (Tutor 22.0.4) and verified against the rendered
   kustomize build.
+- [Security] Course exports no longer land in the public bucket. Course
+  import/export artifacts (the `user_tasks` export tarball and
+  course-metadata exports) now go to a dedicated **private** bucket,
+  `OBJSTORAGE_IMPORT_EXPORT_BUCKET_NAME` (default `openedximportexport`),
+  served via signed URLs. Previously `COURSE_IMPORT_EXPORT_STORAGE` and
+  `USER_TASKS_ARTIFACT_STORAGE` resolved to the default storage, which this
+  plugin points at the public `OBJSTORAGE_BUCKET_NAME` bucket — so a course
+  export (the whole course, including unreleased content, problem answers,
+  and grading policy) was anonymously downloadable. See `MIGRATING.rst` for
+  deleting stale exports left in the public bucket by earlier setups.
+
+- [Security] The public bucket is no longer anonymously *listable*. The
+  `rustfs` init task now applies an explicit `s3:GetObject`-only policy (via
+  `rc anonymous set-json`) instead of `rc anonymous set download`, which also
+  granted `s3:ListBucket`. Anonymous object reads (forum/profile images)
+  still work; anonymous enumeration of every key — hashed profile-image
+  filenames, the block-structure cache, exports — is now denied. The
+  `external_s3` README documents the equivalent read-but-not-list policy
+  operators must set themselves (e.g. GCS `legacyObjectReader`, not
+  `objectViewer`).
+
+- [Security] The course block-structure cache (`block-v1:...`) is pinned to
+  the private import/export bucket via `BLOCK_STRUCTURES_SETTINGS`. It
+  previously fell back to the default (public) storage, exposing a cache that
+  can include unreleased course sections.
+
+- [Improvement] Dropped end-of-life Python 3.9: `requires-python` is now
+  `>=3.10` and the CI test matrix floors at 3.10 (keeping 3.12). Python 3.9
+  reached end-of-life in October 2025, and this plugin's own
+  `tutor>=20.0.0,<23.0.0` dependency already resolves to a Tutor release that
+  declares `requires-python >=3.10`, so 3.9 could never run the production
+  configuration anyway — and GitHub's `ubuntu-latest` runner no longer ships
+  a prebuilt 3.9, so the old matrix had started failing at the setup step.
 
 - [Documentation] `MIGRATING.rst` now covers moving from `tutor-minio`
   (previously undocumented, and the most common starting point for existing
