@@ -220,6 +220,15 @@ private (served only via signed URLs). The ``rustfs`` and ``azure`` backends
 apply exactly this split automatically; this backend cannot, because it does
 not control your provider.
 
+**Google Cloud Storage: course import/export is handled for you.** GCS
+applies *decompressive transcoding* to any object stored with
+``Content-Encoding: gzip`` — it serves the object decompressed and without a
+``Content-Length`` header, which breaks boto3's download (course import
+failing at "Unpacking" with ``KeyError: 'ContentLength'``, and exports
+arriving as a plain tar). This plugin stores import/export archives without
+``Content-Encoding`` precisely so this doesn't happen; no GCS-side setting is
+needed.
+
 **CORS is also your responsibility, specifically.** This backend has no
 Caddy vhost of its own — the browser downloads a grade report, a course
 export, or any other private-bucket object directly from your provider,

@@ -43,6 +43,15 @@
   previously fell back to the default (public) storage, exposing a cache that
   can include unreleased course sections.
 
+- [Bugfix] Course import no longer fails on Google Cloud Storage (and other
+  backends that do gzip decompressive transcoding). django-storages stamps
+  `Content-Encoding: gzip` on a `.tar.gz` name; GCS then serves the object
+  decompressed with no `Content-Length`, which boto3's download crashes on
+  (`KeyError: 'ContentLength'`) — so import stopped at "Unpacking" and
+  exports arrived as a plain tar. The import/export storage now pins
+  `ContentType` so the archive is stored without `Content-Encoding`, fixing
+  import and making exports download as a real `.tar.gz`.
+
 - [Improvement] Dropped end-of-life Python 3.9: `requires-python` is now
   `>=3.10` and the CI test matrix floors at 3.10 (keeping 3.12). Python 3.9
   reached end-of-life in October 2025, and this plugin's own

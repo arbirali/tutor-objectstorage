@@ -185,10 +185,31 @@ def test_profile_image_s3_override_applies_in_both_dev_and_production(
 class _FakeS3Boto3Storage:
     """Stand-in for storages.backends.s3boto3.S3Boto3Storage: django-storages
     is a dependency of the edx-platform venv these patches actually execute
-    inside, not of this plugin's own test environment."""
+    inside, not of this plugin's own test environment.
+
+    get_object_parameters/_get_write_parameters mirror django-storages 1.14.x
+    exactly (confirmed against the real source) so the import/export wrapper's
+    Content-Encoding suppression can be exercised without django-storages
+    installed here."""
 
     def __init__(self, **kwargs: t.Any) -> None:
         self.kwargs = kwargs
+
+    def get_object_parameters(self, name: str) -> dict[str, t.Any]:
+        return {}
+
+    def _get_write_parameters(
+        self, name: str, content: t.Any = None
+    ) -> dict[str, t.Any]:
+        import mimetypes
+
+        params = self.get_object_parameters(name)
+        if "ContentType" not in params:
+            _type, encoding = mimetypes.guess_type(name)
+            params["ContentType"] = _type or "application/octet-stream"
+            if encoding:
+                params["ContentEncoding"] = encoding
+        return params
 
 
 class _FakeBotoConfig:
@@ -694,24 +715,45 @@ def test_course_import_export_uses_private_bucket(
     backend: str,
     config_by_backend: dict[str, t.Any],
     rendered_by_backend: dict[str, dict[str, str]],
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     cfg = config_by_backend[backend]
     private_bucket = cfg["OBJSTORAGE_IMPORT_EXPORT_BUCKET_NAME"]
     public_bucket = cfg["OBJSTORAGE_BUCKET_NAME"]
     assert private_bucket and private_bucket != public_bucket
 
-    ns: dict[str, t.Any] = {}
+    _install_fake_s3_runtime_modules(monkeypatch)
+    ns: dict[str, t.Any] = {"__name__": "cms.envs.tutor.production"}
     exec(rendered_by_backend[backend]["openedx-cms-common-settings"], ns)
 
     assert ns["COURSE_IMPORT_EXPORT_BUCKET"] == private_bucket
+    # Storage is the plugin's own wrapper (self-referential dotted path), not
+    # edx-platform's ImportExportS3Storage - see the patch's rationale.
     assert (
         ns["COURSE_IMPORT_EXPORT_STORAGE"]
-        == "cms.djangoapps.contentstore.storage.ImportExportS3Storage"
+        == "cms.envs.tutor.production._ObjstorageImportExportS3Storage"
     )
     # The export artifact itself (user_tasks) must land in the private
     # storage, and metadata export must follow it.
     assert ns["USER_TASKS_ARTIFACT_STORAGE"] == ns["COURSE_IMPORT_EXPORT_STORAGE"]
     assert ns["COURSE_METADATA_EXPORT_STORAGE"] == ns["USER_TASKS_ARTIFACT_STORAGE"]
+
+    # The wrapper must configure the private bucket with signed URLs...
+    storage = ns["_ObjstorageImportExportS3Storage"]()
+    assert storage.kwargs["bucket_name"] == private_bucket
+    assert storage.kwargs["custom_domain"] is None
+    assert storage.kwargs["querystring_auth"] is True
+
+    # ...and must NOT stamp Content-Encoding: gzip on a .tar.gz (the GCS
+    # decompressive-transcoding bug that breaks course import with
+    # KeyError: 'ContentLength'). Guard against a vacuous test: the base
+    # django-storages behaviour WOULD set it.
+    name = "user_tasks/2026/12/02/course.vohb7fpy.tar.gz"
+    base_params = _FakeS3Boto3Storage()._get_write_parameters(name)
+    assert base_params.get("ContentEncoding") == "gzip"
+    fixed_params = storage._get_write_parameters(name)
+    assert "ContentEncoding" not in fixed_params
+    assert fixed_params["ContentType"] == "application/gzip"
 
 
 # Scoped to the SHARED openedx-lms-common-settings fragment in isolation
