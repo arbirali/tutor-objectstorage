@@ -16,8 +16,10 @@ echo "  - {{ OBJSTORAGE_FILE_UPLOAD_BUCKET_NAME }}"
 echo "  - {{ OBJSTORAGE_VIDEO_UPLOAD_BUCKET_NAME }}"
 echo "  - {{ OBJSTORAGE_GRADES_BUCKET_NAME }}"
 echo "  - {{ OBJSTORAGE_OPENEDX_LEARNING_BUCKET_NAME }}"
+echo "  - {{ OBJSTORAGE_IMPORT_EXPORT_BUCKET_NAME }} (private - course exports/imports, block-structure cache)"
 {% if OBJSTORAGE_DISCOVERY_BUCKET_NAME %}
 echo "  - {{ OBJSTORAGE_DISCOVERY_BUCKET_NAME }}"
 {% endif %}
+echo "Public buckets ({{ OBJSTORAGE_BUCKET_NAME }}{% if OBJSTORAGE_DISCOVERY_BUCKET_NAME %}, {{ OBJSTORAGE_DISCOVERY_BUCKET_NAME }}{% endif %}) must allow anonymous read of objects only - NOT bucket listing. On GCS use roles/storage.legacyObjectReader for allUsers (objectViewer also grants listing). All other buckets must be fully private."
 echo "See the tutor-objectstorage README's external_s3 setup section."
 {% endif %}

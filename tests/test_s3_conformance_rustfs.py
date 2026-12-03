@@ -135,6 +135,29 @@ def test_anonymous_read_on_public_bucket(s3: t.Any, bucket: str, key: str) -> No
     )
 
 
+def test_anonymous_list_on_public_bucket_is_rejected(
+    s3: t.Any, bucket: str, key: str
+) -> None:
+    """The public bucket is anonymously READABLE but must not be LISTABLE.
+
+    `rc anonymous set download` grants s3:ListBucket on top of GetObject,
+    so anyone could enumerate every key - hashed profile-image filenames,
+    the course-structure cache, course-export tarballs. The GetObject-only
+    policy this plugin applies (via `rc anonymous set-json`) must deny the
+    list while still allowing the object GET verified above.
+    """
+    requests = pytest.importorskip("requests")
+    s3.put_object(Bucket=bucket, Key=key, Body=b"listed")
+    response = requests.get(f"{ENDPOINT}/{bucket}/?list-type=2", timeout=30)
+    assert response.status_code == 403, (
+        f"anonymous bucket listing returned {response.status_code}, not 403 - "
+        "the public bucket grants s3:ListBucket (every key is enumerable). "
+        "Use `rc anonymous set-json` with a GetObject-only policy, not "
+        "`set download`."
+    )
+    assert key not in response.text, "listing leaked object keys anonymously"
+
+
 def test_anonymous_write_is_rejected(s3: t.Any, bucket: str) -> None:
     """The public bucket must be readable, not writable.
 

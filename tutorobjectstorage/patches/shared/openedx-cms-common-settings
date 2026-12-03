@@ -1,7 +1,42 @@
-COURSE_IMPORT_EXPORT_STORAGE = USER_TASKS_ARTIFACT_STORAGE
-# Also set by tutor-contrib-s3; ported here for parity (see the project
-# plan's feature-parity checklist). Harmless if unused by the Open edX
-# release in use - derived the same way as COURSE_IMPORT_EXPORT_STORAGE
-# above rather than reassigned directly, so it stays correct if
-# USER_TASKS_ARTIFACT_STORAGE is ever repointed upstream.
+# Course import/export (and the user_tasks export tarball) must go to a
+# PRIVATE bucket served by signed URLs, not the public default-storage
+# bucket this plugin configures - otherwise a full course export (unreleased
+# content, answers, grading policy) is anonymously downloadable.
+COURSE_IMPORT_EXPORT_BUCKET = "{{ OBJSTORAGE_IMPORT_EXPORT_BUCKET_NAME }}"
+
+# A wrapper, not edx-platform's own ImportExportS3Storage, for two reasons:
+#   1. GCS course import. django-storages stamps `Content-Encoding: gzip` on
+#      a `.tar.gz` name; GCS then serves it decompressed with no
+#      Content-Length, which boto3 crashes on (`KeyError: 'ContentLength'`),
+#      breaking import. Pinning ContentType makes _get_write_parameters skip
+#      the branch that sets ContentEncoding, so archives store opaquely and
+#      import works on every backend.
+#   2. Import safety. `contentstore.storage` reads settings at import time,
+#      so importing it from a settings module is circular. Subclassing the
+#      django-storages base directly (a library) avoids that - same approach
+#      as the profile_image patch - and reproduces ImportExportS3Storage's
+#      config (bucket_name, custom_domain=None, querystring_auth=True).
+from storages.backends.s3boto3 import S3Boto3Storage as _objstorage_s3_base
+
+
+class _ObjstorageImportExportS3Storage(_objstorage_s3_base):
+    def __init__(self):
+        super().__init__(
+            bucket_name="{{ OBJSTORAGE_IMPORT_EXPORT_BUCKET_NAME }}",
+            custom_domain=None,
+            querystring_auth=True,
+        )
+
+    def get_object_parameters(self, name):
+        params = super().get_object_parameters(name)
+        params.setdefault("ContentType", "application/gzip")
+        params.pop("ContentEncoding", None)
+        return params
+
+
+# Self-referential __name__-based dotted path, like the profile_image
+# wrapper. edx-platform resolves this via the legacy setting (no
+# STORAGES["course_import_export"] key exists), instantiating with no args.
+COURSE_IMPORT_EXPORT_STORAGE = __name__ + "._ObjstorageImportExportS3Storage"
+USER_TASKS_ARTIFACT_STORAGE = COURSE_IMPORT_EXPORT_STORAGE
 COURSE_METADATA_EXPORT_STORAGE = USER_TASKS_ARTIFACT_STORAGE

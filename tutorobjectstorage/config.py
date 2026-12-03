@@ -28,6 +28,11 @@ SHARED_DEFAULTS: dict[str, t.Any] = {
     "VIDEO_UPLOAD_BUCKET_NAME": "openedxvideos",
     "GRADES_BUCKET_NAME": "openedxgrades",
     "OPENEDX_LEARNING_BUCKET_NAME": "openedxlearning",
+    # Private bucket for course import/export artifacts and the
+    # block-structure cache - sensitive whole-course data that must not
+    # land in the public BUCKET_NAME bucket (see the CMS/LMS settings
+    # patches). Created with no anonymous policy; served via signed URLs.
+    "IMPORT_EXPORT_BUCKET_NAME": "openedximportexport",
     "DISCOVERY_BUCKET_NAME": "{% if 'discovery' in PLUGINS %}discoveryuploads{% endif %}",  # noqa: E501
     "QUERYSTRING_AUTH": True,
 }
